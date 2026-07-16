@@ -1,278 +1,332 @@
-// Project 5: Clean Water Quest
-// This prototype focuses on core game mechanics:
-// clicking, score tracking, timer updates, obstacles, reset, and win celebration.
+"use strict";
 
-const tiles = document.querySelectorAll(".tile");
-const scoreDisplay = document.querySelector("#score");
-const timerDisplay = document.querySelector("#timer");
-const goalDisplay = document.querySelector("#goal");
-const progressFill = document.querySelector("#progress-fill");
-const progressPercent = document.querySelector("#progress-percent");
-const message = document.querySelector("#message");
-const startButton = document.querySelector("#start-btn");
-const resetButton = document.querySelector("#reset-btn");
-const confettiContainer = document.querySelector("#confetti-container");
-
-const gameSettings = {
-  goal: 100,
-  startTime: 30,
-  spawnSpeed: 850,
-  jerryCanPoints: 10,
-  waterDropPoints: 5,
-  dirtyWaterPenalty: 8
+// Difficulty settings
+const difficulties = {
+  easy: {
+    goal: 60,
+    time: 60,
+    spawnSpeed: 1200,
+    itemLife: 1800,
+    lives: 5,
+    description: "Easy Mode: Reach 60 points in 60 seconds."
+  },
+  normal: {
+    goal: 100,
+    time: 45,
+    spawnSpeed: 900,
+    itemLife: 1400,
+    lives: 3,
+    description: "Normal Mode: Reach 100 points in 45 seconds."
+  },
+  hard: {
+    goal: 140,
+    time: 30,
+    spawnSpeed: 650,
+    itemLife: 1000,
+    lives: 2,
+    description: "Hard Mode: Reach 140 points in 30 seconds."
+  }
 };
 
+// Game variables
+let currentMode = "normal";
 let score = 0;
-let timeLeft = gameSettings.startTime;
+let timeLeft = difficulties[currentMode].time;
+let lives = difficulties[currentMode].lives;
+let goal = difficulties[currentMode].goal;
 let gameRunning = false;
-let spawnInterval;
-let timerInterval;
-let nextMilestone = 30;
-let winCelebrated = false;
+let gameTimer;
+let spawnTimer;
 
-goalDisplay.textContent = gameSettings.goal;
-resetBoard();
+// Milestone messages LevelUp
+const milestones = [
+  {
+    score: 25,
+    message: "Great start! Every drop counts."
+  },
+  {
+    score: 50,
+    message: "Halfway energy! Keep collecting clean water."
+  },
+  {
+    score: 75,
+    message: "You're making a real impact!"
+  },
+  {
+    score: 100,
+    message: "Amazing work! Clean water changes lives."
+  }
+];
 
-startButton.addEventListener("click", startGame);
-resetButton.addEventListener("click", resetGame);
+let shownMilestones = [];
 
-tiles.forEach((tile) => {
-  tile.addEventListener("click", () => handleTileClick(tile));
+// DOM elements
+const scoreDisplay = document.querySelector("#score");
+const timerDisplay = document.querySelector("#timer");
+const livesDisplay = document.querySelector("#lives");
+const goalDisplay = document.querySelector("#goal");
+const messageDisplay = document.querySelector("#message");
+const milestoneDisplay = document.querySelector("#milestoneMessage");
+const gameArea = document.querySelector("#gameArea");
+const startBtn = document.querySelector("#startBtn");
+const resetBtn = document.querySelector("#resetBtn");
+const difficultyInfo = document.querySelector("#difficultyInfo");
+const difficultyButtons = document.querySelectorAll(".difficulty-btn");
+
+// Difficulty buttons
+difficultyButtons.forEach(function (button) {
+  button.addEventListener("click", function () {
+    if (gameRunning) {
+      return;
+    }
+
+    currentMode = button.dataset.mode;
+
+    difficultyButtons.forEach(function (btn) {
+      btn.classList.remove("selected");
+    });
+
+    button.classList.add("selected");
+    setDifficulty();
+  });
 });
 
-function startGame() {
-  resetGame(false);
+// Start and reset buttons
+startBtn.addEventListener("click", startGame);
+resetBtn.addEventListener("click", resetGame);
 
-  gameRunning = true;
-  startButton.disabled = true;
-  startButton.textContent = "Game Running...";
+// Set difficulty values
+function setDifficulty() {
+  goal = difficulties[currentMode].goal;
+  timeLeft = difficulties[currentMode].time;
+  lives = difficulties[currentMode].lives;
 
-  setMessage("Go! Collect clean water before time runs out.", "");
+  difficultyInfo.textContent = difficulties[currentMode].description;
 
-  spawnRound();
-
-  spawnInterval = setInterval(spawnRound, gameSettings.spawnSpeed);
-  timerInterval = setInterval(updateTimer, 1000);
+  updateDisplay();
 }
 
-function handleTileClick(tile) {
-  if (!gameRunning) {
-    setMessage("Press Start Game before clicking tiles.", "warning");
+// Start game
+function startGame() {
+  if (gameRunning) {
     return;
   }
 
-  if (tile.classList.contains("can")) {
-    score += gameSettings.jerryCanPoints;
-    setMessage(
-      `Nice! +${gameSettings.jerryCanPoints} points for collecting a jerry can.`,
-      ""
-    );
-    clearTile(tile);
-  } else if (tile.classList.contains("drop")) {
-    score += gameSettings.waterDropPoints;
-    setMessage(
-      `Great! +${gameSettings.waterDropPoints} points for clean water.`,
-      ""
-    );
-    clearTile(tile);
-  } else if (tile.classList.contains("dirty")) {
-    score = Math.max(0, score - gameSettings.dirtyWaterPenalty);
-    setMessage(
-      `Careful! Polluted water is -${gameSettings.dirtyWaterPenalty} points.`,
-      "warning"
-    );
-    clearTile(tile);
-  } else {
-    setMessage("That tile is empty. Wait for a clean water item to appear.", "warning");
-  }
+  resetGameValues();
 
-  updateScoreAndProgress();
-  checkMilestones();
+  gameRunning = true;
+  messageDisplay.textContent = "Collect clean water! Avoid polluted water.";
+  milestoneDisplay.textContent = "";
+
+  gameTimer = setInterval(updateTimer, 1000);
+  spawnTimer = setInterval(createGameItem, difficulties[currentMode].spawnSpeed);
+
+  createGameItem();
 }
 
-function spawnRound() {
-  resetBoard();
+// Reset game
+function resetGame() {
+  clearInterval(gameTimer);
+  clearInterval(spawnTimer);
 
-  const cleanTileIndex = getRandomTileIndex();
-  const cleanType = Math.random() < 0.7 ? "can" : "drop";
+  gameRunning = false;
+  resetGameValues();
 
-  setTileType(tiles[cleanTileIndex], cleanType);
-
-  // LevelUp challenge:
-  // Polluted water appears sometimes and reduces the player's score.
-  if (Math.random() < 0.55) {
-    let dirtyTileIndex = getRandomTileIndex();
-
-    while (dirtyTileIndex === cleanTileIndex) {
-      dirtyTileIndex = getRandomTileIndex();
-    }
-
-    setTileType(tiles[dirtyTileIndex], "dirty");
-  }
+  gameArea.innerHTML = '<p class="game-placeholder">Game items will appear here.</p>';
+  messageDisplay.textContent = "Choose a difficulty and press Start Game!";
+  milestoneDisplay.textContent = "";
 }
 
-function setTileType(tile, type) {
-  tile.className = `tile ${type} pop`;
+// Reset values
+function resetGameValues() {
+  score = 0;
+  timeLeft = difficulties[currentMode].time;
+  lives = difficulties[currentMode].lives;
+  goal = difficulties[currentMode].goal;
+  shownMilestones = [];
 
-  if (type === "can") {
-    tile.innerHTML = `
-      <img
-        src="img/water-can-transparent.png"
-        alt="Yellow charity: water jerry can"
-        class="tile-image"
-      />
-    `;
-
-    tile.setAttribute(
-      "aria-label",
-      `Jerry can, worth ${gameSettings.jerryCanPoints} points`
-    );
-  } else if (type === "drop") {
-    tile.innerHTML = "";
-
-    tile.setAttribute(
-      "aria-label",
-      `Clean water drop, worth ${gameSettings.waterDropPoints} points`
-    );
-  } else if (type === "dirty") {
-    tile.innerHTML = "";
-
-    tile.setAttribute(
-      "aria-label",
-      `Polluted water, minus ${gameSettings.dirtyWaterPenalty} points`
-    );
-  }
-
-  setTimeout(() => tile.classList.remove("pop"), 300);
+  updateDisplay();
 }
 
-function clearTile(tile) {
-  tile.className = "tile";
-  tile.innerHTML = "";
-  tile.setAttribute("aria-label", "empty tile");
-}
-
-function resetBoard() {
-  tiles.forEach((tile) => clearTile(tile));
-}
-
-function getRandomTileIndex() {
-  return Math.floor(Math.random() * tiles.length);
-}
-
+// Update timer
 function updateTimer() {
-  timeLeft -= 1;
-  timerDisplay.textContent = timeLeft;
-
-  if (timeLeft <= 5 && timeLeft > 0) {
-    setMessage(`Hurry! Only ${timeLeft} seconds left.`, "warning");
-  }
+  timeLeft--;
+  updateDisplay();
 
   if (timeLeft <= 0) {
     endGame(false);
   }
 }
 
-function updateScoreAndProgress() {
-  scoreDisplay.textContent = score;
-
-  const progress = Math.min(100, Math.round((score / gameSettings.goal) * 100));
-
-  progressFill.style.width = `${progress}%`;
-  progressPercent.textContent = `${progress}%`;
-}
-
-function checkMilestones() {
-  if (score >= nextMilestone && score < gameSettings.goal) {
-    setMessage(`Milestone reached: ${score} points! Keep going.`, "win");
-    nextMilestone += 30;
+// Create clickable game item
+function createGameItem() {
+  if (!gameRunning) {
+    return;
   }
 
-  if (score >= gameSettings.goal && !winCelebrated) {
-    winCelebrated = true;
+  const placeholder = document.querySelector(".game-placeholder");
+
+  if (placeholder) {
+    placeholder.remove();
+  }
+
+  const item = document.createElement("div");
+  item.classList.add("game-item");
+
+  const itemType = getRandomItemType();
+
+  item.dataset.type = itemType.type;
+  item.dataset.points = itemType.points;
+  item.textContent = itemType.symbol;
+
+  const maxX = gameArea.clientWidth - 55;
+  const maxY = gameArea.clientHeight - 55;
+
+  item.style.left = Math.random() * maxX + "px";
+  item.style.top = Math.random() * maxY + "px";
+
+  item.addEventListener("click", function () {
+    handleItemClick(item);
+  });
+
+  gameArea.appendChild(item);
+
+  setTimeout(function () {
+    if (item.parentElement && gameRunning) {
+      item.remove();
+    }
+  }, difficulties[currentMode].itemLife);
+}
+
+// Random item type
+function getRandomItemType() {
+  const randomNumber = Math.random();
+
+  if (randomNumber < 0.45) {
+    return {
+      type: "drop",
+      symbol: "💧",
+      points: 10
+    };
+  } else if (randomNumber < 0.75) {
+    return {
+      type: "can",
+      symbol: "🟨",
+      points: 20
+    };
+  } else {
+    return {
+      type: "polluted",
+      symbol: "🦠",
+      points: -15
+    };
+  }
+}
+
+// Handle clicking an item
+function handleItemClick(item) {
+  const type = item.dataset.type;
+  const points = Number(item.dataset.points);
+
+  if (type === "polluted") {
+    score += points;
+    lives--;
+    playSound("bad");
+    messageDisplay.textContent = "Oh no! Polluted water lowers your score and costs a life.";
+  } else {
+    score += points;
+    playSound("good");
+
+    if (type === "drop") {
+      messageDisplay.textContent = "Nice! You collected a clean water drop.";
+    } else {
+      messageDisplay.textContent = "Great! You collected a jerry can for extra points.";
+    }
+  }
+
+  if (score < 0) {
+    score = 0;
+  }
+
+  item.remove();
+
+  checkMilestones();
+  updateDisplay();
+
+  if (score >= goal) {
     endGame(true);
   }
-}
 
-function endGame(playerWon) {
-  gameRunning = false;
-
-  clearInterval(spawnInterval);
-  clearInterval(timerInterval);
-  resetBoard();
-
-  startButton.disabled = false;
-  startButton.textContent = "Play Again";
-
-  if (playerWon || score >= gameSettings.goal) {
-    setMessage(
-      `You won with ${score} points! Clean water goal complete.`,
-      "win"
-    );
-    launchConfetti();
-  } else {
-    setMessage(
-      `Time is up! You scored ${score}. Try again to reach ${gameSettings.goal}.`,
-      "warning"
-    );
+  if (lives <= 0) {
+    endGame(false);
   }
 }
 
-function resetGame(showReadyMessage = true) {
-  clearInterval(spawnInterval);
-  clearInterval(timerInterval);
-
-  score = 0;
-  timeLeft = gameSettings.startTime;
-  gameRunning = false;
-  nextMilestone = 30;
-  winCelebrated = false;
-
+// Update score, time, lives, and goal
+function updateDisplay() {
   scoreDisplay.textContent = score;
   timerDisplay.textContent = timeLeft;
-  progressFill.style.width = "0%";
-  progressPercent.textContent = "0%";
+  livesDisplay.textContent = lives;
+  goalDisplay.textContent = goal;
+}
 
-  startButton.disabled = false;
-  startButton.textContent = "Start Game";
+// Check milestone messages
+function checkMilestones() {
+  milestones.forEach(function (milestone) {
+    if (score >= milestone.score && !shownMilestones.includes(milestone.score)) {
+      milestoneDisplay.textContent = milestone.message;
+      shownMilestones.push(milestone.score);
+    }
+  });
+}
 
-  confettiContainer.innerHTML = "";
+// End game
+function endGame(playerWon) {
+  clearInterval(gameTimer);
+  clearInterval(spawnTimer);
 
-  resetBoard();
+  gameRunning = false;
 
-  if (showReadyMessage) {
-    setMessage("Game reset. Press Start Game to try again.", "");
+  const items = document.querySelectorAll(".game-item");
+
+  items.forEach(function (item) {
+    item.remove();
+  });
+
+  if (playerWon) {
+    playSound("win");
+    messageDisplay.textContent = "You win! You helped bring clean water closer to communities in need.";
+  } else {
+    playSound("bad");
+    messageDisplay.textContent = "Game over! Try again and collect more clean water.";
   }
 }
 
-function setMessage(text, type) {
-  message.textContent = text;
-  message.className = "message";
+// Simple sound effects with JavaScript
+function playSound(type) {
+  const audioContext = new AudioContext();
+  const oscillator = audioContext.createOscillator();
+  const gainNode = audioContext.createGain();
 
-  if (type === "win") {
-    message.classList.add("win");
+  oscillator.connect(gainNode);
+  gainNode.connect(audioContext.destination);
+
+  if (type === "good") {
+    oscillator.frequency.value = 700;
+  } else if (type === "bad") {
+    oscillator.frequency.value = 180;
+  } else if (type === "win") {
+    oscillator.frequency.value = 900;
   }
 
-  if (type === "warning") {
-    message.classList.add("warning");
-  }
+  gainNode.gain.value = 0.08;
+
+  oscillator.start();
+
+  setTimeout(function () {
+    oscillator.stop();
+  }, 120);
 }
 
-function launchConfetti() {
-  confettiContainer.innerHTML = "";
-
-  for (let i = 0; i < 80; i += 1) {
-    const piece = document.createElement("span");
-
-    piece.classList.add("confetti-piece");
-    piece.style.left = `${Math.random() * 100}%`;
-    piece.style.animationDelay = `${Math.random() * 0.6}s`;
-    piece.style.transform = `rotate(${Math.random() * 360}deg)`;
-
-    confettiContainer.appendChild(piece);
-  }
-
-  setTimeout(() => {
-    confettiContainer.innerHTML = "";
-  }, 3200);
-}
+// Load normal mode when page first opens
+setDifficulty();
